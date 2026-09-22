@@ -59,8 +59,11 @@ resourceApiVersion: ""
 
 imagePullSecrets: []
 image:
-  # Giant Swarm mirror of upstream's registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu.
-  repository: gsoci.azurecr.io/giantswarm/k8s-dra-driver-gpu
+  # Giant Swarm mirror of upstream's registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu,
+  # kept in sync by retagger (images/skopeo-registry-k8s-io.yaml). Retagger mirrors to the
+  # image's own name, so this is `dra-driver-nvidia-gpu`, not the old `k8s-dra-driver-gpu`
+  # path that held the hand-built v25.3.2-flatcar.1-ubi9 image.
+  repository: gsoci.azurecr.io/giantswarm/dra-driver-nvidia-gpu
   pullPolicy: IfNotPresent
   # Note: an empty string is translated to the `appVersion` string from
   # the Helm chart YAML (effectively implementing the default value to be

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Point `image.repository` at `gsoci.azurecr.io/giantswarm/dra-driver-nvidia-gpu`. Upstream's
+  image moved to `registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu` in v0.5.0 and
+  retagger mirrors it under its own name, so the previous default
+  (`gsoci.azurecr.io/giantswarm/k8s-dra-driver-gpu`, which only ever held the hand-built
+  `v25.3.2-flatcar.1-ubi9` image) has no `v0.5.0` tag and every pod would have failed with
+  `ImagePullBackOff`. The mirrored image is digest-identical to upstream's.
+
+### Changed
+
+- Replace upstream's `RELEASE.md` and drop the vestigial `VERSION` file. They describe
+  upstream's release automation, which this fork does not run — the `release-automation.yml`
+  workflow that consumes `VERSION` was removed as part of the v0.5.0 port. Following them
+  would tag `v0.5.0` and publish a chart numbered `0.5.0`, which the catalog sorts *below*
+  the released `25.3.2-flatcar.1` and would never offer as an upgrade.
+
 ### Added
 
 - Giant Swarm packaging on top of the upstream source tree: `.circleci/config.yml` (app-catalog

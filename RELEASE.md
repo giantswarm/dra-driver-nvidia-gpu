@@ -1,92 +1,48 @@
 # Release Process
 
-This document outlines the process for creating a new official release for the DRA Driver for NVIDIA GPUs. The repository uses an automated release pipeline to handle branching and tagging.
+This is the Giant Swarm fork of `kubernetes-sigs/dra-driver-nvidia-gpu`. It does **not** use
+upstream's release automation — that workflow was removed, because chart publishing here runs
+through CircleCI and the `architect` orb instead.
 
-## 1. Propose the Release
+## Versioning
 
-- Create a new GitHub Issue titled "Release vX.Y.Z" to track the release process.
-- In the issue, gather a preliminary changelog by reviewing commits since the last release.
-  We will add automation to streamline this process, and document how to use in this document. If the automation is unavailable, or if we need a manually curated list,
-  a good starting point is `git log --oneline <last-tag>..HEAD`.
+The chart version is deliberately **decoupled** from `appVersion`:
 
-## 2. Trigger the Release Automation
+- `appVersion` tracks upstream exactly (e.g. `0.5.0`).
+- `version` continues the Giant Swarm line (e.g. `26.0.0`), because the chart is already
+  published in the catalog at `25.3.2-flatcar.1` and semver would sort upstream's `0.x`
+  *below* it, so clusters would never be offered the upgrade.
 
-Instead of manually creating branches and tags, the release is triggered by a pull request:
+Bump `version` in `helm/dra-driver-nvidia-gpu/Chart.yaml` following semver against the previous
+**chart** version, not upstream's.
 
-- The Release Shepherd creates a new PR targeting the `main` branch (for minor/major releases) or a `release-*` branch (for patch releases).
-- In this PR:
-  - Update the `VERSION` file at the repository root to the new semantic version (e.g., `v0.5.0`).
-  - Update any documentation, examples, or manifests as needed for the release.
-- Ensure all tests are passing.
-- Once the PR is merged, the Release Automation GitHub Action will trigger.
+## Cutting a release
 
-The automation will:
+1. Make sure the image referenced by the chart exists in the Giant Swarm mirror. The chart's
+   default tag is `v<appVersion>`, and retagger keeps
+   `gsoci.azurecr.io/giantswarm/dra-driver-nvidia-gpu` in sync with
+   `registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu` via
+   `images/skopeo-registry-k8s-io.yaml` in `giantswarm/retagger`. Verify with
+   `crane ls gsoci.azurecr.io/giantswarm/dra-driver-nvidia-gpu` before tagging — a missing tag
+   means every pod lands in `ImagePullBackOff`.
+2. Move the `CHANGELOG.md` entries from `## [Unreleased]` into a new version section.
+3. Tag the merge commit on `main` with the chart version, prefixed with `v`:
 
-1. Validate the semantic version format.
-1. Create and push a git tag `vX.Y.Z` at the merged commit.
-1. If it is a minor or major release (e.g. `v0.2.0`), it will automatically branch off `release-vX.Y.Z` and push it to the repository.
+   ```sh
+   git tag -s v26.0.0 -m "v26.0.0"
+   git push origin v26.0.0
+   ```
 
-## 3. Promote the Images
+4. CircleCI's `package-and-push-chart-on-tag` workflow packages the chart and pushes it to
+   `giantswarm-catalog`. `.abs/main.yaml` sets `replace-chart-version-with-git: true`, so the
+   **tag** determines the published chart version — it must match `Chart.yaml`. The catalog job
+   also sets `override_app_version: false` so `appVersion` (and therefore the image tag)
+   survives the build.
 
-After the release tag is pushed, the images must be built, pushed to staging, and then promoted to the official registry.
+## Known deviations from upstream
 
-### A. Verify Staging Images
-
-- Monitor the image push job status on [Testgrid (sig-node-image-pushes)](https://testgrid.k8s.io/sig-node-image-pushes#post-dra-driver-nvidia-gpu-push-images).
-- The Prow job configuration is in [test-infra](https://github.com/kubernetes/test-infra/blob/master/config/jobs/image-pushing/k8s-staging-dra-driver-nvidia-gpu.yaml) if troubleshooting is needed.
-- Verify the images exist in the staging repository:
-  ```sh
-  skopeo list-tags docker://us-central1-docker.pkg.dev/k8s-staging-images/dra-driver-nvidia/dra-driver-nvidia-gpu | grep vX.Y.Z
-  ```
-
-### B. Create PR for Promotion
-
-- Identify the image digests:
-  ```sh
-  skopeo inspect docker://us-central1-docker.pkg.dev/k8s-staging-images/dra-driver-nvidia/dra-driver-nvidia-gpu:vX.Y.Z --format '{{.Digest}}'
-  ```
-- Fork [kubernetes/k8s.io](https://github.com/kubernetes/k8s.io).
-- Update
-  `registry.k8s.io/images/k8s-staging-nv-dra-driver-gpu/images.yaml`
-  with the new digests and tags ([sample PR](https://github.com/kubernetes/k8s.io/pull/9176)).
-- Submit the PR to `kubernetes/k8s.io`. Once it is approved and merged
-  automation will schedule the promotion.
-
-## 4. Final Verification and GitHub Release
-
-Before publishing the release, verify the images are available at k8s-registry:
-
-### A. Verify Official Registry
-
-- Ensure the images are available at `registry.k8s.io`:
-  ```sh
-  skopeo list-tags docker://registry.k8s.io/dra-driver-nvidia/dra-driver-nvidia-gpu | grep vX.Y.Z
-  ```
-
-### B. Test Release Artifacts
-
-- Checkout the release tag locally
-  ```sh
-  git show vX.Y.Z -q  # to verify the right tag and commit
-  git checkout vX.Y.Z
-  ```
-- Generate the release manifests:
-  ```sh
-  rm -rf ./dist
-  REGISTRY=registry.k8s.io/dra-driver-nvidia TAG=vX.Y.Z make manifests
-  ls ./dist   # to confirm the generated artifacts
-  ```
-- Run a local E2E test in Kind (see references in `README.md`) using the generated manifests from the `dist/` directory to ensure they pull the correct images and function as expected.
-
-### C. Create the GitHub Release
-
-- Go to the [Releases page](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/releases) on GitHub.
-- Find the new tag and click "Edit tag" (or "Draft a new release" and select the tag).
-- Paste the final changelog into the release description.
-- Upload the generated manifests (`dist/install.yaml`) as release artifacts.
-- Publish the release.
-
-## 5. Post-Release Tasks
-
-- Close the release tracking issue.
-- Announce the release on the `sig-node` mailing list. The subject should be: `[ANNOUNCE] DRA Driver for NVIDIA GPUs vX.Y.Z is released`.
+- `kubeletPlugin.networkPolicy.enabled` and `controller.networkPolicy.enabled` default to
+  `true`. Giant Swarm clusters run a `default-deny-all` NetworkPolicy in `kube-system`; without
+  these the kubelet plugin cannot reach the API server and silently publishes no `ResourceSlice`.
+- The chart lives at `helm/dra-driver-nvidia-gpu/` rather than `deployments/helm/`.
+- Requires NVIDIA driver 570 or newer. See the upgrade notes in `CHANGELOG.md`.
